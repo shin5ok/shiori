@@ -84,7 +84,7 @@ Go + chiで作る、IAPで保護されたブックマークサービスです。
 
 ### タグの自動割り当て
 
-画面でタグを空欄にする、またはAPIで `tags` を省略・空配列にすると、記事や動画の内容に合うタグを2〜3個自動で割り当てます。候補は [config.yaml](config.yaml) の `tags` から選びます。手動入力のタグは候補リスト外のものも使用できます。
+画面でタグを空欄にする、またはAPIで `tags` を省略・空配列にすると、記事や動画の内容に合うタグを2〜3個自動で割り当てます。候補は [config.yaml](config.yaml) の `tags` と、画面やAPIで手動追加されたタグ（全ユーザー共通・直近に使われた最大50個）から選びます。手動入力のタグは候補リスト外のものも使用でき、一度使われると以後の自動割り当ての候補になります（Firestoreの `tag_vocabulary` コレクションに保存）。
 
 - 新しい記事では、要約と同じGemini応答からタグを生成し、要約が成功した際に保存します。タグだけの追加API呼び出しは行いません。
 - 同じ記事に生成済みの候補があれば、登録時にすぐ再利用します。現在の設定候補に合わない過去の候補は再利用しません。
@@ -397,6 +397,20 @@ make apis
 
 IAPのGoogle管理OAuthクライアントは通常、同一組織内のユーザー向けです。プロジェクトが`data-cloud.jp`と別組織にある場合、[Cloud Run IAPの外部ユーザー設定](https://docs.cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run)に従いカスタムOAuthクライアントを構成してください。IAMの`domain:`許可はWorkspaceの顧客IDで評価されるため、セカンダリドメインにも及び得ます。アプリはJWTのメールアドレスが`@data-cloud.jp`に一致するかを別途検査します。
 
+### 独自ドメインとロードバランサ経由のIAP（外部ユーザーを許可）
+
+Cloud Run直接のIAPは、Google管理のOAuthクライアントを使うため同じ組織のユーザー向けです。組織外のGoogleアカウント（名寄せで追加する `@example.com` など）を使うには、Google Cloudのロードバランサ（GCLB）経由でIAPを有効にし、自前のOAuthクライアントを使います。
+
+1. **OAuthクライアントを作る（コンソール）**：「APIとサービス」→「OAuth同意画面」でユーザーの種類を「外部」にして「本番環境」に公開します。「認証情報」でウェブアプリケーションのクライアントを作り、承認済みリダイレクトURIに `https://iap.googleapis.com/v1/oauth/clientIds/<CLIENT_ID>:handleRedirect` を追加します。開発用の `GOOGLE_CLIENT_ID` とは別のクライアントを使ってください。
+2. `.env` に `LB_DOMAIN=shiori.smc.uname.link`、`IAP_OAUTH_CLIENT_ID`、`IAP_OAUTH_CLIENT_SECRET` を設定します（この段階では `LB_DOMAIN` を設定すると `make deploy` がロードバランサ用の設定に切り替わるため、手順3の確認後に設定します）。`make lb` は環境変数を `.env` から読むので、一時的に `LB_DOMAIN=shiori.smc.uname.link make lb` と指定しても構いません。
+3. `make lb` を実行します。固定IP・サーバーレスNEG・バックエンドサービス（IAP有効）・URLマップ・Google管理の証明書・HTTPSフォワーディングルール、HTTPからHTTPSへのリダイレクトを作成します。何度実行しても、既存のリソースは作り直しません。
+4. ドメインのDNSに表示されたIPのAレコードを設定します。ゾーンがこのプロジェクトのCloud DNSにある場合は自動で登録します。証明書が `ACTIVE` になる（DNSが向いてから数十分かかることがあります）のを待ち、`https://shiori.smc.uname.link` でGoogleのログインが表示されることを確認します。
+5. `.env` に `LB_DOMAIN` を設定して `make deploy` します。Cloud Runは `--no-iap --ingress=internal-and-cloud-load-balancing` になり、`run.app` のURLでは使えなくなります。IAPのトークン検証の対象（`IAP_AUDIENCE`）とアクセス権の同期先はバックエンドサービスに切り替わり、Cloud Run直接のIAPで名寄せしていたアカウントの許可は新しいポリシーへ引き継ぎます。`BASE_URL` は `https://$LB_DOMAIN` になり、確認メールのリンクもこのドメインになります。
+
+`/api/*` はIAPの対象外です。`make lb` が、URLマップで `/api/*` だけを別のバックエンドサービス（IAPなし、`shiori-api` のNEG）へ振り分けます。curlやショートカットから `https://$LB_DOMAIN/api/bookmarks` を、IAPのログインなしでトークンだけで呼べます（IAPを通さないと401 `Invalid IAP credentials` になります）。`make deploy` で、設定画面に表示されるAPIのURLもこのドメインになります。URLマップの反映には数分かかります。
+
+外部ドメインのアカウントを許可するかどうかは、これまでどおり `config.yaml` の `accounts`/`domains` と名寄せの招待で決まります。同意画面を「外部」にしても、IAMとアプリの許可リストにないアカウントは入れません。`make lb` にはCompute Engine APIが必要です（`make apis` で有効化します）。
+
 インデックスの作成は非同期です。`gcloud firestore indexes composite list --project=PROJECT_ID`で全て`READY`になってから利用してください。独自ドメインを設定済みなら`.env`に`DEPLOY_BASE_URL=https://your-domain.example`を設定します。
 
 FirestoreへはサーバーSDKとIAMでアクセスします。ブラウザー用Firebase SDKは使用しません。`firestore.rules`はブラウザーからのアクセスを全面拒否する参考設定です。既存のFirebaseプロジェクトへ導入する場合は既存ルールを確認し、意図せず公開しないでください。
@@ -428,7 +442,8 @@ FirestoreへはサーバーSDKとIAMでアクセスします。ブラウザー�
 
 `make migrate-ratings` は `.env` の `PROJECT_ID` とADCを使い、Firestore Emulatorの設定を外してデプロイ先のDBを更新します。`rating_total` がない記事だけを0で初期化し、既存の星の合計は変更しません。再実行できます。初期化前の古い記事は、Firestoreの並べ替え対象に含まれないため人気一覧に表示されません。移行コマンドは `make deploy` から自動では実行しません。
 
-記事のタイトルは、取得できた元ページの `<title>` を優先して使い、取れない場合だけAIが付けたタイトルを使います（カスタム指示を付けた再要約ではAIのタイトルが使われます）。60文字を超える長いタイトルは、`|` `-` `｜` などの区切りで分けた中で最も長い部分（サイト名などを除いた本題）を採用し、それでも長い場合は読点や句点などの区切りで切って「…」を付けます。すでに保存済みの記事は `make migrate-titles` で一括して元ページのタイトルに書き換えられます。先に `make migrate-titles ARGS=--dry-run` で変更内容を確認できます。ページを取得できない記事とYouTube動画は変更せず、再実行できます。
+記事のタイトルは、取得できた元ページの `<title>` を優先して使い、取れない場合だけAIが付けたタイトルを使います（カスタム指示を付けた再要約ではAIのタイトルが使われます）。60文字を超える長いタイトルは、`|` `-` `｜` などの区切りで分けた中で最も長い部分（サイト名などを除いた本題）を採用し、それでも長い場合は読点や句点などの区切りで切って「…」を付けます。元ページのタイトルが日本語でない場合は、AIが付けた日本語のタイトルに置き換え、AIが付けたと分かるよう `"` で囲んで表示します。`make migrate-titles` は、日本語でないページの保存済みタイトル（AIが付けた日本語のもの）を `"` で囲み、AIの再実行はしません。
+タイトルがURLだけ（`... on X: "https://t.co/..."` のように URL を含む、またはドメイン名そのまま）で意味を読み取れない場合も、AIが内容から日本語のタイトルを付け、`"` で囲んで表示します。`make migrate-titles` はこうした保存済み記事について、保存済みの要約（TL;DR・要点）からタイトルを1回だけAIで生成します（`--dry-run` ではAIを呼ばず変更も書き込みません）。要約がない記事は変更しません。すでに保存済みの記事は `make migrate-titles` で一括して元ページのタイトルに書き換えられます。先に `make migrate-titles ARGS=--dry-run` で変更内容を確認できます。ページを取得できない記事とYouTube動画は変更せず、再実行できます。
 
 `make deploy` はCloud Tasksキューと専用ワーカーを作成・更新し、ワーカーの呼び出し権限を設定してから画面・トークンAPIを更新します。新規のCloud Tasks構成は `make bootstrap` と `make deploy` に含まれています。
 
