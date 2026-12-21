@@ -43,7 +43,7 @@ func scriptSandbox(t *testing.T, gcloud string, scripts ...string) (root, log st
 // cleanEnv drops deployment settings that a developer's shell or .env exports (make loads
 // .env), so script tests behave the same on every machine.
 func cleanEnv() []string {
-	drop := []string{"LB_DOMAIN=", "IAP_OAUTH_CLIENT_ID=", "IAP_OAUTH_CLIENT_SECRET=", "DEPLOY_BASE_URL=", "MAIL_SENDER=", "PROJECT_ID=", "SERVICE=", "REGION="}
+	drop := []string{"LB_DOMAIN=", "IAP_OAUTH_CLIENT_ID=", "IAP_OAUTH_CLIENT_SECRET=", "DEPLOY_BASE_URL=", "MAIL_SENDER=", "PROJECT_ID=", "SERVICE=", "REGION=", "MODEL_NAME=", "MODEL_REGION=", "GEMINI_MODEL=", "GEMINI_LOCATION=", "GEMINI_EFFORT=", "GEMINI_IMAGE_MODEL=", "GEMINI_IMAGE_LOCATION="}
 	var env []string
 	for _, kv := range os.Environ() {
 		keep := true

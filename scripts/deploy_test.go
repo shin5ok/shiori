@@ -143,3 +143,151 @@ if [[ "$1 $2 $3" == 'artifacts repositories describe' ]]; then exit 1; fi
 		t.Fatalf("expected repository creation before build: %s", calls)
 	}
 }
+
+func TestDeployPassesModelNameAndRegion(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"scripts", "bin"} {
+		if err := os.Mkdir(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"common.sh", "deploy.sh"} {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "scripts", name), data, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "config.yaml"), []byte("domains: [data-cloud.jp]\ntags: [技術, AI]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "bin", "go"), []byte("#!/usr/bin/env bash\nif [[ \"$3\" == --validate ]]; then exit 0; fi\nprintf '{\"bindings\":[{\"role\":\"roles/iap.httpsResourceAccessor\",\"members\":[\"domain:data-cloud.jp\"]}]}' > \"$5\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(root, "calls")
+	fake := `#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$GCLOUD_LOG"
+if [[ "$1 $2" == 'projects describe' ]]; then echo 123456789; fi
+`
+	curl := "#!/usr/bin/env bash\nprintf 'curl %s\\n' \"$*\" >> \"$GCLOUD_LOG\"\ncat >/dev/null <&0 2>/dev/null || true\nprintf '{\"bindings\":[]}'\n"
+	if err := os.WriteFile(filepath.Join(root, "bin", "curl"), []byte(curl), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "bin", "gcloud"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("passes MODEL_NAME and MODEL_REGION to worker and UI services", func(t *testing.T) {
+		_ = os.Remove(log)
+		cmd := exec.Command("bash", filepath.Join(root, "scripts", "deploy.sh"))
+		cmd.Env = append(cleanEnv(), "PATH="+filepath.Join(root, "bin")+":"+os.Getenv("PATH"), "GCLOUD_LOG="+log,
+			"PROJECT_ID=test-project", "SERVICE=shiori", "GOOGLE_CLIENT_ID=test-client",
+			"MODEL_NAME=gemini-2.5-flash", "MODEL_REGION=us-central1")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("deploy failed: %v\n%s", err, output)
+		}
+		data, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls := string(data)
+		for _, svc := range []string{"run deploy shiori-worker ", "run deploy shiori "} {
+			idx := strings.Index(calls, svc)
+			if idx < 0 {
+				t.Fatalf("missing deploy for %s: %s", svc, calls)
+			}
+			line := strings.Split(calls[idx:], "\n")[0]
+			if !strings.Contains(line, "MODEL_NAME=gemini-2.5-flash,MODEL_REGION=us-central1") {
+				t.Fatalf("%s missing MODEL_NAME/MODEL_REGION: %s", svc, line)
+			}
+		}
+	})
+
+	t.Run("rejects unpaired MODEL_NAME without MODEL_REGION", func(t *testing.T) {
+		cmd := exec.Command("bash", filepath.Join(root, "scripts", "deploy.sh"))
+		cmd.Env = append(cleanEnv(), "PATH="+filepath.Join(root, "bin")+":"+os.Getenv("PATH"), "GCLOUD_LOG="+log,
+			"PROJECT_ID=test-project", "SERVICE=shiori", "GOOGLE_CLIENT_ID=test-client",
+			"MODEL_NAME=gemini-2.5-flash", "MODEL_REGION=")
+		if output, err := cmd.CombinedOutput(); err == nil {
+			t.Fatalf("expected failure when MODEL_REGION is missing, got success:\n%s", output)
+		}
+	})
+}
+
+func TestDeployPassesGeminiEffort(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"scripts", "bin"} {
+		if err := os.Mkdir(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"common.sh", "deploy.sh"} {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "scripts", name), data, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "config.yaml"), []byte("domains: [data-cloud.jp]\ntags: [技術, AI]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "bin", "go"), []byte("#!/usr/bin/env bash\nif [[ \"$3\" == --validate ]]; then exit 0; fi\nprintf '{\"bindings\":[{\"role\":\"roles/iap.httpsResourceAccessor\",\"members\":[\"domain:data-cloud.jp\"]}]}' > \"$5\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(root, "calls")
+	fake := `#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$GCLOUD_LOG"
+if [[ "$1 $2" == 'projects describe' ]]; then echo 123456789; fi
+`
+	curl := "#!/usr/bin/env bash\nprintf 'curl %s\\n' \"$*\" >> \"$GCLOUD_LOG\"\ncat >/dev/null <&0 2>/dev/null || true\nprintf '{\"bindings\":[]}'\n"
+	if err := os.WriteFile(filepath.Join(root, "bin", "curl"), []byte(curl), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "bin", "gcloud"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name string
+		env  []string
+		want string
+	}{
+		{name: "defaults to medium", want: "GEMINI_EFFORT=medium"},
+		{name: "passes custom override", env: []string{"GEMINI_EFFORT=high"}, want: "GEMINI_EFFORT=high"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_ = os.Remove(log)
+			cmd := exec.Command("bash", filepath.Join(root, "scripts", "deploy.sh"))
+			cmd.Env = append(cleanEnv(), append([]string{
+				"PATH=" + filepath.Join(root, "bin") + ":" + os.Getenv("PATH"),
+				"GCLOUD_LOG=" + log,
+				"PROJECT_ID=test-project",
+				"SERVICE=shiori",
+				"GOOGLE_CLIENT_ID=test-client",
+			}, tc.env...)...)
+			if output, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("deploy failed: %v\n%s", err, output)
+			}
+			data, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := string(data)
+			for _, svc := range []string{"run deploy shiori-worker ", "run deploy shiori "} {
+				idx := strings.Index(calls, svc)
+				if idx < 0 {
+					t.Fatalf("missing deploy for %s: %s", svc, calls)
+				}
+				line := strings.Split(calls[idx:], "\n")[0]
+				if !strings.Contains(line, tc.want) {
+					t.Fatalf("%s missing %q: %s", svc, tc.want, line)
+				}
+			}
+		})
+	}
+}

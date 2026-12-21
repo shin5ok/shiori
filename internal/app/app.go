@@ -46,6 +46,7 @@ type Database interface {
 	Enqueue(context.Context, string, string, summary.Style, string) (string, error)
 	EnqueueInfographic(context.Context, string, string) error
 	GetInfographicImage(context.Context, string, string) (infographic.Image, error)
+	GetInfographicLog(context.Context, string) (infographic.LogEntry, error)
 	Session(context.Context, string) (store.Session, error)
 	PutSession(context.Context, string, store.Session) error
 	DeleteSession(context.Context, string) error
@@ -152,6 +153,7 @@ func (a *App) Handler() http.Handler {
 		r.Get("/articles/{id}/summary", a.summaryStatus)
 		r.Get("/articles/{id}/infographic.svg", a.infographicImage)
 		r.Get("/articles/{id}/infographic/image", a.infographicImage)
+		r.With(a.requireSession).Get("/articles/{id}/infographic/log", a.infographicLog)
 		r.Get("/auth/google", a.login)
 		r.Get("/auth/google/callback", a.callback)
 		r.Group(func(r chi.Router) {

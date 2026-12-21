@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"my-bookmark/internal/infographic"
@@ -86,4 +87,60 @@ func (a *App) infographicImage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Write(svg)
+}
+
+func (a *App) infographicLog(w http.ResponseWriter, r *http.Request) {
+	id, ok := a.id(w, r)
+	if !ok {
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	wantsJSON := strings.Contains(r.Header.Get("Accept"), "application/json")
+	writeErr := func(status int, msg string) {
+		if wantsJSON {
+			writeJSON(w, status, map[string]string{"error": msg})
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(msg + "\n"))
+	}
+	bookmark, err := a.db.Own(r.Context(), session(r).User.ID, id)
+	if err != nil {
+		writeErr(http.StatusInternalServerError, "ログを取得できませんでした。")
+		return
+	}
+	if bookmark == nil {
+		writeErr(http.StatusForbidden, "このログを表示する権限がありません。")
+		return
+	}
+	entry, err := a.db.GetInfographicLog(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeErr(http.StatusNotFound, "このジョブのログは見つかりませんでした。")
+		return
+	}
+	if err != nil {
+		writeErr(http.StatusInternalServerError, "ログを取得できませんでした。")
+		return
+	}
+	if len(entry.Lines) == 0 {
+		writeErr(http.StatusNotFound, "このジョブのログは見つかりませんでした。")
+		return
+	}
+	if wantsJSON {
+		writeJSON(w, http.StatusOK, entry)
+		return
+	}
+	var body strings.Builder
+	for _, line := range entry.Lines {
+		body.WriteString(line)
+		body.WriteByte('\n')
+	}
+	if entry.Truncated {
+		body.WriteString("（100行 / 10KB の上限を超えたため以降を省略しました）\n")
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(body.String()))
 }

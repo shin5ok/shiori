@@ -17,6 +17,7 @@ import (
 
 	"golang.org/x/oauth2"
 	"my-bookmark/internal/cost"
+	"my-bookmark/internal/infographic"
 	"my-bookmark/internal/summary"
 )
 
@@ -27,6 +28,7 @@ type Gemini struct {
 	TagVocabulary             func(context.Context) ([]string, error)
 	Project, Location, Model  string
 	ImageModel, ImageLocation string
+	Effort                    string
 	TokenSource               oauth2.TokenSource
 	Client                    *http.Client
 	Endpoint                  string
@@ -132,6 +134,14 @@ func ValidateTLDR(lines []string) error {
 	return nil
 }
 
+func (g *Gemini) thinkingLevel() string {
+	effort := strings.ToLower(strings.TrimSpace(g.Effort))
+	if effort == "" {
+		effort = "medium"
+	}
+	return strings.ToUpper(effort)
+}
+
 // generateJSON shares authenticated transport and completed-response checks across
 // image selection and the final summary, with a separate schema for each task.
 func (g *Gemini) generateJSON(ctx context.Context, parts []any, instruction string, schema map[string]any, timeout time.Duration) (string, error) {
@@ -143,7 +153,12 @@ func (g *Gemini) generateJSON(ctx context.Context, parts []any, instruction stri
 	payload := map[string]any{
 		"systemInstruction": map[string]any{"parts": []any{map[string]string{"text": instruction}}},
 		"contents":          []any{map[string]any{"role": "user", "parts": parts}},
-		"generationConfig":  map[string]any{"responseMimeType": "application/json", "responseJsonSchema": schema, "maxOutputTokens": 4096},
+		"generationConfig": map[string]any{
+			"responseMimeType":   "application/json",
+			"responseJsonSchema": schema,
+			"maxOutputTokens":    4096,
+			"thinkingConfig":     map[string]any{"thinkingLevel": g.thinkingLevel()},
+		},
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {
@@ -159,10 +174,13 @@ func (g *Gemini) generateJSON(ctx context.Context, parts []any, instruction stri
 	path := "/v1/projects/" + url.PathEscape(g.Project) + "/locations/" + url.PathEscape(g.Location) + "/publishers/google/models/" + url.PathEscape(g.Model) + ":generateContent"
 	req, err := http.NewRequestWithContext(ctx, "POST", endpoint+path, bytes.NewReader(data))
 	if err != nil {
+		infographic.Log(ctx, "gemini JSON request build failed model=%s location=%s: %v", g.Model, g.Location, err)
 		return "", err
 	}
 	token, err := g.TokenSource.Token()
 	if err != nil {
+		infographic.Log(ctx, "gemini JSON ADC token failed model=%s location=%s: %v", g.Model, g.Location, err)
+		slog.Error("gemini ADC token failed", "model", g.Model, "location", g.Location, "error", err)
 		return "", fmt.Errorf("get ADC access token: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -173,10 +191,21 @@ func (g *Gemini) generateJSON(ctx context.Context, parts []any, instruction stri
 	}
 	res, err := client.Do(req)
 	if err != nil {
+		infographic.Log(ctx, "gemini JSON HTTP failed model=%s location=%s: %v", g.Model, g.Location, err)
+		slog.Error("gemini HTTP request failed", "model", g.Model, "location", g.Location, "error", err)
 		return "", err
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
+		body, _ := io.ReadAll(io.LimitReader(res.Body, 4*1024))
+		detail := summarizeAPIError(body)
+		if detail != "" {
+			infographic.Log(ctx, "gemini JSON API error model=%s location=%s status=%d detail=%s", g.Model, g.Location, res.StatusCode, detail)
+			slog.Error("gemini API error", "model", g.Model, "location", g.Location, "status", res.StatusCode, "detail", detail)
+		} else {
+			infographic.Log(ctx, "gemini JSON API error model=%s location=%s status=%d", g.Model, g.Location, res.StatusCode)
+			slog.Error("gemini API error", "model", g.Model, "location", g.Location, "status", res.StatusCode)
+		}
 		return "", &APIError{Status: res.StatusCode}
 	}
 	var result struct {
@@ -192,10 +221,18 @@ func (g *Gemini) generateJSON(ctx context.Context, parts []any, instruction stri
 		}
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 1024*1024)).Decode(&result); err != nil {
+		infographic.Log(ctx, "gemini JSON decode failed model=%s location=%s: %v", g.Model, g.Location, err)
+		slog.Error("gemini response decode failed", "model", g.Model, "location", g.Location, "error", err)
 		return "", err
 	}
 	cost.Record(ctx, g.Model, g.Location, result.Usage, false)
 	if len(result.Candidates) == 0 || result.Candidates[0].FinishReason != "STOP" {
+		reason := ""
+		if len(result.Candidates) > 0 {
+			reason = result.Candidates[0].FinishReason
+		}
+		infographic.Log(ctx, "gemini JSON incomplete model=%s location=%s candidates=%d finish_reason=%q", g.Model, g.Location, len(result.Candidates), reason)
+		slog.Warn("gemini incomplete response", "model", g.Model, "location", g.Location, "candidates", len(result.Candidates), "finish_reason", reason)
 		return "", errors.New("Gemini did not complete a summary")
 	}
 	var output strings.Builder

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"my-bookmark/internal/configfile"
+	"my-bookmark/internal/content"
 	"my-bookmark/internal/iap"
 )
 
@@ -20,7 +21,7 @@ type Config struct {
 	APIBaseURL                                      string
 	Project, Port, BaseURL, Env                     string
 	GoogleClientID, GoogleClientSecret              string
-	GeminiModel, GeminiLocation                     string
+	GeminiModel, GeminiLocation, GeminiEffort       string
 	GeminiImageModel, GeminiImageLocation           string
 	IAPAudience                                     string
 	MailSender, MailServiceAccount                  string
@@ -28,9 +29,23 @@ type Config struct {
 }
 
 func LoadConfig() (Config, error) {
-	c := Config{Project: os.Getenv("GOOGLE_CLOUD_PROJECT"), Port: env("PORT", "8080"), BaseURL: env("BASE_URL", "http://localhost:8080"), Env: env("APP_ENV", "production"), GoogleClientID: os.Getenv("GOOGLE_CLIENT_ID"), GoogleClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"), GeminiModel: env("GEMINI_MODEL", "gemini-3.8-flash"), GeminiLocation: env("GEMINI_LOCATION", "global"), IAPAudience: os.Getenv("IAP_AUDIENCE"), MailSender: os.Getenv("MAIL_SENDER"), MailServiceAccount: os.Getenv("MAIL_SERVICE_ACCOUNT")}
+	c := Config{Project: os.Getenv("GOOGLE_CLOUD_PROJECT"), Port: env("PORT", "8080"), BaseURL: env("BASE_URL", "http://localhost:8080"), Env: env("APP_ENV", "production"), GoogleClientID: os.Getenv("GOOGLE_CLIENT_ID"), GoogleClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"), GeminiModel: env("GEMINI_MODEL", content.DefaultModelName), GeminiLocation: env("GEMINI_LOCATION", content.DefaultModelRegion), IAPAudience: os.Getenv("IAP_AUDIENCE"), MailSender: os.Getenv("MAIL_SENDER"), MailServiceAccount: os.Getenv("MAIL_SERVICE_ACCOUNT")}
 	c.GeminiImageModel = env("GEMINI_IMAGE_MODEL", "gemini-3-pro-image")
-	c.GeminiImageLocation = env("GEMINI_IMAGE_LOCATION", "global")
+	c.GeminiImageLocation = env("GEMINI_IMAGE_LOCATION", content.DefaultModelRegion)
+	effort := strings.ToLower(strings.TrimSpace(os.Getenv("GEMINI_EFFORT")))
+	if effort == "" {
+		effort = "medium"
+	}
+	c.GeminiEffort = effort
+	if modelName, modelRegion := os.Getenv("MODEL_NAME"), os.Getenv("MODEL_REGION"); strings.TrimSpace(modelName) != "" || strings.TrimSpace(modelRegion) != "" {
+		llm, err := content.NewLLMModel(modelRegion, modelName)
+		if err != nil {
+			return c, err
+		}
+		pair := llm.GetLLM()
+		c.GeminiModel = pair[0]
+		c.GeminiLocation = pair[1]
+	}
 	if value := os.Getenv("API_ONLY"); value != "" && value != "true" && value != "false" {
 		return c, errors.New("API_ONLY must be true or false")
 	}
@@ -125,6 +140,11 @@ func (c Config) Validate() error {
 		if _, err := iap.Resource(c.IAPAudience); err != nil {
 			return errors.New("IAP_AUDIENCE must identify this Cloud Run service or its load balancer backend service")
 		}
+	}
+	switch c.GeminiEffort {
+	case "", "minimal", "low", "medium", "high":
+	default:
+		return errors.New("GEMINI_EFFORT must be minimal, low, medium, or high")
 	}
 	return nil
 }

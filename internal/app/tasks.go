@@ -224,10 +224,12 @@ func TaskHandler(db TaskStore, worker *Worker, visualWorkers ...*InfographicWork
 			}
 			job, lease, err := visualDB.ClaimInfographic(r.Context(), input.ArticleID, input.QueuedAt)
 			if err != nil {
+				slog.Error("infographic job claim failed", "article", input.ArticleID, "error", err)
 				http.Error(w, "job claim unavailable", http.StatusServiceUnavailable)
 				return
 			}
 			if job == nil {
+				slog.Info("infographic task skipped (not claimable)", "article", input.ArticleID)
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}

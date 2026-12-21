@@ -20,10 +20,19 @@ type infographicTestDB struct {
 	article  store.Article
 	enqueues int
 	picture  infographic.Image
+	logEntry infographic.LogEntry
+	logErr   error
+	notOwner bool
 }
 
 func (d *infographicTestDB) GetInfographicImage(context.Context, string, string) (infographic.Image, error) {
 	return d.picture, nil
+}
+func (d *infographicTestDB) GetInfographicLog(context.Context, string) (infographic.LogEntry, error) {
+	if d.logErr != nil {
+		return infographic.LogEntry{}, d.logErr
+	}
+	return d.logEntry, nil
 }
 
 func (d *infographicTestDB) Get(context.Context, string) (store.Article, error) {
@@ -35,10 +44,93 @@ func (d *infographicTestDB) EnqueueInfographic(context.Context, string, string) 
 	return nil
 }
 func (d *infographicTestDB) Own(context.Context, string, string) (*store.Bookmark, error) {
+	if d.notOwner {
+		return nil, nil
+	}
 	return &store.Bookmark{}, nil
 }
 func (d *infographicTestDB) Comments(context.Context, string) ([]store.Bookmark, error) {
 	return nil, nil
+}
+
+func TestInfographicLogEndpoint(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	t.Run("requires login", func(t *testing.T) {
+		a := testApp(t)
+		db := &infographicTestDB{article: store.Article{ID: id, InfographicStatus: "failed"}}
+		a.db = db
+		req := httptest.NewRequest(http.MethodGet, "/articles/"+id+"/infographic/log", nil)
+		req.Header.Set("Accept", "application/json")
+		w := httptest.NewRecorder()
+		a.Handler().ServeHTTP(w, req)
+		if w.Code != http.StatusSeeOther && w.Code != http.StatusUnauthorized {
+			t.Fatalf("got status %d", w.Code)
+		}
+	})
+
+	t.Run("returns 403 for non-owner", func(t *testing.T) {
+		a := testApp(t)
+		a.db = &infographicTestDB{notOwner: true}
+		req := httptest.NewRequest(http.MethodGet, "/articles/"+id+"/infographic/log", nil)
+		req.Header.Set("Accept", "application/json")
+		req.AddCookie(&http.Cookie{Name: a.cfg.cookieName(), Value: "session"})
+		w := httptest.NewRecorder()
+		a.Handler().ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("got status %d, want 403", w.Code)
+		}
+	})
+
+	t.Run("returns 404 when no log exists", func(t *testing.T) {
+		a := testApp(t)
+		a.db = &infographicTestDB{logErr: store.ErrNotFound}
+		req := httptest.NewRequest(http.MethodGet, "/articles/"+id+"/infographic/log", nil)
+		req.Header.Set("Accept", "application/json")
+		req.AddCookie(&http.Cookie{Name: a.cfg.cookieName(), Value: "session"})
+		w := httptest.NewRecorder()
+		a.Handler().ServeHTTP(w, req)
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("got status %d, want 404", w.Code)
+		}
+	})
+
+	t.Run("returns JSON when requested", func(t *testing.T) {
+		a := testApp(t)
+		a.db = &infographicTestDB{logEntry: infographic.LogEntry{ArticleID: id, Lines: []string{"2026-12-21T03:00:00Z job failed: HTTP 404"}, Truncated: true}}
+		req := httptest.NewRequest(http.MethodGet, "/articles/"+id+"/infographic/log", nil)
+		req.Header.Set("Accept", "application/json")
+		req.AddCookie(&http.Cookie{Name: a.cfg.cookieName(), Value: "session"})
+		w := httptest.NewRecorder()
+		a.Handler().ServeHTTP(w, req)
+		if w.Code != http.StatusOK || !strings.Contains(w.Header().Get("Content-Type"), "application/json") || !strings.Contains(w.Body.String(), "HTTP 404") || !strings.Contains(w.Body.String(), `"truncated":true`) {
+			t.Fatalf("code=%d content-type=%q body=%s", w.Code, w.Header().Get("Content-Type"), w.Body.String())
+		}
+	})
+
+	t.Run("returns plain text for direct browser open", func(t *testing.T) {
+		a := testApp(t)
+		a.db = &infographicTestDB{logEntry: infographic.LogEntry{ArticleID: id, Lines: []string{"2026-12-21T03:00:00Z job failed: HTTP 404"}, Truncated: true}}
+		req := httptest.NewRequest(http.MethodGet, "/articles/"+id+"/infographic/log", nil)
+		req.Header.Set("Accept", "text/html")
+		req.AddCookie(&http.Cookie{Name: a.cfg.cookieName(), Value: "session"})
+		w := httptest.NewRecorder()
+		a.Handler().ServeHTTP(w, req)
+		if w.Code != http.StatusOK || !strings.Contains(w.Header().Get("Content-Type"), "text/plain") || !strings.Contains(w.Body.String(), "省略しました") {
+			t.Fatalf("code=%d content-type=%q body=%s", w.Code, w.Header().Get("Content-Type"), w.Body.String())
+		}
+	})
+
+	t.Run("renders log link when failed", func(t *testing.T) {
+		a := testApp(t)
+		a.db = &infographicTestDB{article: store.Article{ID: id, Title: "記事", Points: []string{"要点"}, Status: "ready", InfographicStatus: "failed", InfographicError: "図解を作成できませんでした。再試行できます。"}}
+		req := httptest.NewRequest(http.MethodGet, "/articles/"+id, nil)
+		req.AddCookie(&http.Cookie{Name: a.cfg.cookieName(), Value: "session"})
+		w := httptest.NewRecorder()
+		a.Handler().ServeHTTP(w, req)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `class="infographic-log-link"`) || !strings.Contains(w.Body.String(), `/articles/`+id+`/infographic/log`) {
+			t.Fatalf("expected log link in rendered HTML, code=%d", w.Code)
+		}
+	})
 }
 
 func TestInfographicRequiresSessionAndCSRF(t *testing.T) {

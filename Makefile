@@ -2,7 +2,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 export GOCACHE := $(CURDIR)/.cache/go-build
 export GOPATH := $(CURDIR)/.cache/go
-export PROJECT_ID REGION SERVICE BASE_URL GOOGLE_CLIENT_ID GEMINI_MODEL GEMINI_LOCATION
+export PROJECT_ID REGION SERVICE BASE_URL GOOGLE_CLIENT_ID GEMINI_MODEL GEMINI_LOCATION GEMINI_EFFORT MODEL_NAME MODEL_REGION
 
 .PHONY: help dev fmt vet test test-integration build clean emulator emulator-stop apis bootstrap migrate-ratings migrate-titles lb secrets indexes deploy url preview
 help: ## コマンド一覧

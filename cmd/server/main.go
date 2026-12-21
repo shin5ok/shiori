@@ -88,7 +88,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	gemini := &content.Gemini{TagCandidates: cfg.TagCandidates, Project: cfg.Project, Location: cfg.GeminiLocation, Model: cfg.GeminiModel, ImageModel: cfg.GeminiImageModel, ImageLocation: cfg.GeminiImageLocation, TokenSource: tokenSource}
+	gemini := &content.Gemini{TagCandidates: cfg.TagCandidates, Project: cfg.Project, Location: cfg.GeminiLocation, Model: cfg.GeminiModel, Effort: cfg.GeminiEffort, ImageModel: cfg.GeminiImageModel, ImageLocation: cfg.GeminiImageLocation, TokenSource: tokenSource}
 	var summarizer app.Summarizer = gemini
 	database := store.New(db, cfg.TagCandidates)
 	gemini.TagVocabulary = database.TagVocabulary

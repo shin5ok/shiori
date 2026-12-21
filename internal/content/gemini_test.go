@@ -98,6 +98,60 @@ func TestGeminiStructuredResponse(t *testing.T) {
 		})
 	}
 }
+
+func TestGeminiEffort(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		effort string
+		want   string
+	}{
+		{"default empty", "", "MEDIUM"},
+		{"whitespace only", "   \t  ", "MEDIUM"},
+		{"minimal", "minimal", "MINIMAL"},
+		{"low", "low", "LOW"},
+		{"medium", "medium", "MEDIUM"},
+		{"high", "high", "HIGH"},
+		{"trim and normalize case", "  HiGh  ", "HIGH"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotLevel any
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var request map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+					t.Error(err)
+				}
+				cfg, ok := request["generationConfig"].(map[string]any)
+				if !ok {
+					t.Error("missing generationConfig")
+					return
+				}
+				thinking, ok := cfg["thinkingConfig"].(map[string]any)
+				if !ok {
+					t.Error("missing thinkingConfig")
+					return
+				}
+				gotLevel = thinking["thinkingLevel"]
+				json.NewEncoder(w).Encode(map[string]any{"candidates": []any{map[string]any{"finishReason": "STOP", "content": map[string]any{"parts": []any{map[string]string{"text": `{"sufficient":true,"title":"新しい技術の要点","tldr":["結論の短文","重要性の短文"],"points":["結論","理由"]}`}}}}}})
+			}))
+			defer server.Close()
+			g := Gemini{
+				Project:     "test-project",
+				Location:    "global",
+				Model:       "gemini-3.8-flash",
+				Effort:      tc.effort,
+				TokenSource: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "test-token"}),
+				Endpoint:    server.URL,
+				Client:      server.Client(),
+			}
+			if _, err := g.Summarize(context.Background(), "title", "article body", summary.Standard, ""); err != nil {
+				t.Fatalf("Summarize: %v", err)
+			}
+			if gotLevel != tc.want {
+				t.Fatalf("thinkingLevel = %v, want %q", gotLevel, tc.want)
+			}
+		})
+	}
+}
 func TestFetcherBlocksLoopbackAndRedirect(t *testing.T) {
 	for _, raw := range []string{"http://127.0.0.1/", "http://[::1]/", "http://localhost/"} {
 		if _, _, err := Fetch(context.Background(), NewFetcher(), raw); err == nil {

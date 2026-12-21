@@ -121,3 +121,12 @@
 .account-info { display: grid; gap: 2px; padding: 8px 12px 10px; border-bottom: 1px solid var(--line); margin-bottom: 4px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .account-info strong { font-size: 14px; color: var(--ink); }
 .account-role { color: var(--blue); font-weight: 600; }
+.article-source { display: inline-flex; align-items: center; gap: 6px; color: inherit; }
+.article-source:hover { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; }
+.infographic-log-link { display: inline-flex; align-items: center; min-height: 36px; margin-left: 6px; font-size: 12px; color: var(--blue); text-decoration: underline; text-underline-offset: 2px; }
+.infographic-log-link[hidden], .infographic-log-panel[hidden] { display: none; }
+.infographic-log-panel { margin: 8px 0 12px; border: 1px solid var(--line); border-radius: 8px; background: #f8fafc; overflow: hidden; }
+.infographic-log-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: #eef3f9; font-size: 12px; font-weight: 600; color: var(--ink); }
+.infographic-log-close { min-height: 32px; padding: 2px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); font-size: 12px; color: var(--ink); }
+.infographic-log-close:hover { border-color: #9dbbeb; color: var(--blue); }
+.infographic-log-body { margin: 0; padding: 12px; max-height: 320px; overflow: auto; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; line-height: 1.6; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }

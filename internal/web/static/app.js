@@ -114,6 +114,39 @@
     }
     message.hidden = !busy && status !== 'failed' && status !== 'interrupted';
     message.textContent = busy ? '図解を作成しています。ページを離れても続きます。' : status === 'failed' ? (data.infographic_error || '図解を作成できませんでした。再試行できます。') : status === 'interrupted' ? '処理が中断されました。再試行できます。' : '';
+    const logLink = panel.querySelector('.infographic-log-link');
+    const logPanel = panel.querySelector('.infographic-log-panel');
+    if (logLink) logLink.hidden = status !== 'failed';
+    if (logPanel && status !== 'failed') logPanel.hidden = true;
+  }
+  async function loadInfographicLog(id, panel) {
+    const logPanel = panel?.querySelector('.infographic-log-panel');
+    const body = logPanel?.querySelector('.infographic-log-body');
+    if (!logPanel || !body || !/^[a-f0-9]{64}$/.test(id)) return;
+    logPanel.hidden = false;
+    body.textContent = 'ログを読み込んでいます…';
+    try {
+      const response = await fetch(`/articles/${id}/infographic/log`, { headers: { Accept: 'application/json' } });
+      if (response.status === 404) {
+        body.textContent = 'このジョブのログは見つかりませんでした。';
+        return;
+      }
+      if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) {
+        body.textContent = 'ログを取得できませんでした。時間をおいて再試行してください。';
+        return;
+      }
+      const data = await response.json();
+      const lines = Array.isArray(data.lines) ? data.lines : [];
+      if (!lines.length) {
+        body.textContent = 'このジョブのログは見つかりませんでした。';
+        return;
+      }
+      let text = lines.join('\n');
+      if (data.truncated) text += '\n（100行 / 10KB の上限を超えたため以降を省略しました）';
+      body.textContent = text;
+    } catch {
+      body.textContent = 'ログを取得できませんでした。時間をおいて再試行してください。';
+    }
   }
   async function pollInfographic(id) {
     for (let i = 0; article(id) && ['queued', 'processing'].includes(article(id).querySelector('.infographic-panel')?.dataset.infographicStatus); i++) {
@@ -329,6 +362,14 @@
   document.querySelectorAll('.summary-style[data-style]').forEach(button => button.addEventListener('click', () => generate(button.dataset.id, button.dataset.style)));
   document.querySelectorAll('.summary[data-status="queued"], .summary[data-status="processing"]').forEach(el => poll(el.closest('[data-article]').dataset.article));
   document.querySelectorAll('.infographic-button').forEach(button => button.addEventListener('click', () => generateInfographic(button.dataset.id)));
+  document.querySelectorAll('.infographic-log-link').forEach(link => link.addEventListener('click', event => {
+    event.preventDefault();
+    loadInfographicLog(link.dataset.id, link.closest('.infographic-panel'));
+  }));
+  document.querySelectorAll('.infographic-log-close').forEach(button => button.addEventListener('click', () => {
+    const logPanel = button.closest('.infographic-log-panel');
+    if (logPanel) logPanel.hidden = true;
+  }));
   document.querySelectorAll('.infographic-panel[data-infographic-status="queued"], .infographic-panel[data-infographic-status="processing"]').forEach(el => pollInfographic(el.closest('[data-article]').dataset.article));
   const feed = document.querySelector('.feed[data-view]');
   const toggles = document.querySelectorAll('.view-toggle [data-view]');

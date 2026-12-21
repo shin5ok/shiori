@@ -55,18 +55,29 @@ func (w *InfographicWorker) Run(ctx context.Context) {
 func (w *InfographicWorker) process(parent context.Context, id, lease string, retryTransient bool) error {
 	ctx, cancel := context.WithTimeout(parent, 9*time.Minute)
 	defer cancel()
+	logBuf := infographic.NewLogBuffer()
+	ctx = infographic.WithLogBuffer(ctx, logBuf)
 	ctx = generationCostContext(ctx, w.db, id, lease, true)
+	infographic.Log(ctx, "job started article=%s retry_transient=%t", id, retryTransient)
+	slog.Info("infographic job started", "article", id, "retry_transient", retryTransient)
 	article, err := w.db.Get(ctx, id)
 	var picture infographic.Image
 	if err == nil && len(article.Points) > 0 && w.generator != nil {
 		picture, err = w.generator.GenerateInfographic(ctx, article.Title, article.TLDR, article.Points)
 		if err == nil {
+			infographic.Log(ctx, "validating generated image mime=%s bytes=%d", picture.MIME, len(picture.Data))
 			err = picture.Validate()
 		}
 	} else if err == nil {
 		err = store.ErrNotReady
+		infographic.Log(ctx, "article not ready for infographic (points=%d)", len(article.Points))
+	} else {
+		infographic.Log(ctx, "failed to load article: %v", err)
 	}
 	if retryTransient && (ctx.Err() != nil || content.Retryable(err) || errors.Is(err, context.DeadlineExceeded)) {
+		infographic.Log(ctx, "retrying transient error: %v", err)
+		slog.Warn("infographic task will retry", "article", id, "error", err)
+		w.saveLog(parent, id, logBuf)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -75,12 +86,30 @@ func (w *InfographicWorker) process(parent context.Context, id, lease string, re
 	failure := ""
 	var result *infographic.Image
 	if err != nil {
+		infographic.Log(ctx, "job failed: %v", err)
 		slog.Error("infographic generation failed", "article", id, "error", err)
 		failure = "図解を作成できませんでした。再試行できます。"
 	} else {
+		infographic.Log(ctx, "job succeeded")
+		slog.Info("infographic job succeeded", "article", id, "mime", picture.MIME, "bytes", len(picture.Data))
 		result = &picture
 	}
-	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(parent), 3*time.Second)
+	w.saveLog(parent, id, logBuf)
+	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
 	defer finishCancel()
 	return w.db.FinishInfographicImage(finishCtx, id, lease, result, failure)
+}
+
+func (w *InfographicWorker) saveLog(parent context.Context, id string, buf *infographic.LogBuffer) {
+	saver, ok := w.db.(interface {
+		SaveInfographicLog(context.Context, infographic.LogEntry) error
+	})
+	if !ok {
+		return
+	}
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
+	defer cancel()
+	if err := saver.SaveInfographicLog(saveCtx, buf.Snapshot(id)); err != nil {
+		slog.Error("infographic log save failed", "article", id, "error", err)
+	}
 }

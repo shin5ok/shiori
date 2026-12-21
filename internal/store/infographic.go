@@ -18,6 +18,41 @@ func (s *Store) infographicImage(id string) *firestore.DocumentRef {
 	return s.client.Collection("infographic_images").Doc(id)
 }
 
+func (s *Store) infographicLog(id string) *firestore.DocumentRef {
+	return s.client.Collection("infographic_logs").Doc(id)
+}
+
+// SaveInfographicLog stores the latest infographic job log for an article.
+func (s *Store) SaveInfographicLog(ctx context.Context, entry infographic.LogEntry) error {
+	if entry.ArticleID == "" {
+		return errors.New("article id is required")
+	}
+	if entry.UpdatedAt.IsZero() {
+		entry.UpdatedAt = time.Now().UTC()
+	}
+	_, err := s.infographicLog(entry.ArticleID).Set(ctx, entry)
+	return err
+}
+
+// GetInfographicLog returns the latest stored infographic job log for an article.
+func (s *Store) GetInfographicLog(ctx context.Context, id string) (infographic.LogEntry, error) {
+	doc, err := s.infographicLog(id).Get(ctx)
+	if err != nil {
+		return infographic.LogEntry{}, normalizeError(err)
+	}
+	var entry infographic.LogEntry
+	if err := doc.DataTo(&entry); err != nil {
+		return infographic.LogEntry{}, err
+	}
+	if entry.ArticleID == "" {
+		entry.ArticleID = id
+	}
+	if entry.Lines == nil {
+		entry.Lines = []string{}
+	}
+	return entry, nil
+}
+
 type storedInfographicImage struct {
 	Image infographic.Image `firestore:"image"`
 	Key   string            `firestore:"key"`

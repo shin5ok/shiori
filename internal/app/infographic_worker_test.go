@@ -17,6 +17,13 @@ type imageWorkerDB struct {
 	finished bool
 	failure  string
 	picture  *infographic.Image
+	savedLog *infographic.LogEntry
+}
+
+func (d *imageWorkerDB) SaveInfographicLog(_ context.Context, entry infographic.LogEntry) error {
+	copyEntry := entry
+	d.savedLog = &copyEntry
+	return nil
 }
 
 func (d *imageWorkerDB) Get(context.Context, string) (store.Article, error) {
@@ -31,6 +38,31 @@ type imageGeneratorFunc func(context.Context, string, []string, []string) (infog
 
 func (f imageGeneratorFunc) GenerateInfographic(ctx context.Context, title string, tldr, points []string) (infographic.Image, error) {
 	return f(ctx, title, tldr, points)
+}
+
+func TestInfographicWorkerSavesFailureLog(t *testing.T) {
+	db := &imageWorkerDB{}
+	worker := NewInfographicWorker(db, imageGeneratorFunc(func(ctx context.Context, _ string, _, _ []string) (infographic.Image, error) {
+		infographic.Log(ctx, "calling image model=gemini-3-pro-image")
+		return infographic.Image{}, &content.APIError{Status: 404}
+	}))
+	if err := worker.process(context.Background(), "article-1", "lease", false); err != nil {
+		t.Fatalf("process returned error: %v", err)
+	}
+	if db.savedLog == nil || len(db.savedLog.Lines) < 2 {
+		t.Fatalf("expected saved failure log, got %+v", db.savedLog)
+	}
+	if db.savedLog.ArticleID != "article-1" {
+		t.Fatalf("unexpected article id: %q", db.savedLog.ArticleID)
+	}
+	var joined bytes.Buffer
+	for _, line := range db.savedLog.Lines {
+		joined.WriteString(line)
+		joined.WriteByte('\n')
+	}
+	if !bytes.Contains(joined.Bytes(), []byte("gemini-3-pro-image")) || !bytes.Contains(joined.Bytes(), []byte("HTTP 404")) {
+		t.Fatalf("log missing expected details:\n%s", joined.String())
+	}
 }
 
 func TestInfographicWorkerPublishesImageAndHandlesFailure(t *testing.T) {
