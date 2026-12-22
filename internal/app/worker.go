@@ -115,6 +115,53 @@ func (w *Worker) processAttempt(parent context.Context, id, lease string, style 
 				}
 			}
 		}
+	} else if _, _, isX := content.XStatusURL(article.URL); isX {
+		sources = []string{article.URL}
+		var doc content.Document
+		doc, err = content.FetchXPost(ctx, w.fetcher, article.URL)
+		if err != nil {
+			failure = "Xの投稿を取得できませんでした。公開設定やURLを確認してください。"
+		} else {
+			title = doc.Title
+			sources = []string{doc.URL}
+			var combined strings.Builder
+			combined.WriteString(doc.Text)
+			if len([]rune(doc.Text)) < 1200 && len(doc.Links) > 0 {
+				links := selectLinks(doc.Links, doc.URL, 3)
+				for i, link := range links {
+					if ctx.Err() != nil {
+						failure = "要約処理が中断されました。"
+						break
+					}
+					if e := w.stage(ctx, id, lease, "following_links", fmt.Sprintf("関連ページを確認しています（%d/%d）", i+1, len(links)), append(append([]string(nil), sources...), link.URL)); e != nil {
+						return e
+					}
+					childCtx, childCancel := context.WithTimeout(ctx, 12*time.Second)
+					child, e := content.FetchDocument(childCtx, w.fetcher, link.URL)
+					childCancel()
+					if e != nil || len([]rune(child.Text)) < 160 {
+						continue
+					}
+					sources = append(sources, child.URL)
+					fmt.Fprintf(&combined, "\n\n【参考記事】%s\nタイトル: %s\n%s", child.URL, child.Title, child.Text)
+				}
+			}
+			if failure == "" {
+				input := content.TruncateText(combined.String(), 24000)
+				if e := w.stage(ctx, id, lease, "summarizing", "Xの投稿から要点をまとめています", sources); e != nil {
+					return e
+				} else {
+					var result summary.Result
+					result, err = w.summarizeArticle(ctx, title, input, nil, style, instruction)
+					points, generatedTitle, tldr, tags = result.Points, result.Title, result.TLDR, result.Tags
+					if err != nil {
+						failure = "要約を作成できませんでした。"
+					} else if err = content.ValidateSummaryWithInstruction(points, instruction); err != nil {
+						failure = "記事の情報が不足していて要約を作成できませんでした。"
+					}
+				}
+			}
+		}
 	} else {
 		var doc content.Document
 		doc, err = content.FetchDocument(ctx, w.fetcher, article.URL)
