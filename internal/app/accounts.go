@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -25,11 +26,40 @@ type AccessGranter interface {
 	Revoke(ctx context.Context, email string) error
 }
 
+// pendingAdminLinker は未ログインのまま事前登録された名寄せをログイン時に確定する任意境界。
+type pendingAdminLinker interface {
+	ClaimAdminEmailLink(ctx context.Context, loginID, email string) (store.AccountLink, error)
+}
+
 // resolveLogin maps a login identity to the base account whose data it uses.
 func (a *App) resolveLogin(ctx context.Context, loginID string) (base, baseName string, linked bool, err error) {
+	return a.resolveLoginForEmail(ctx, loginID, "")
+}
+
+// resolveLoginForEmail は既存の account_links を優先し、未登録で検証済みメールがある場合は
+// 管理者 CLI が事前登録した名寄せ（admin_email_links）を確定して解決する。
+func (a *App) resolveLoginForEmail(ctx context.Context, loginID, email string) (base, baseName string, linked bool, err error) {
 	link, err := a.db.Link(ctx, loginID)
 	if errors.Is(err, store.ErrNotFound) {
-		return loginID, "", false, nil
+		if email = strings.ToLower(strings.TrimSpace(email)); email != "" {
+			if claimer, ok := a.db.(pendingAdminLinker); ok {
+				claimed, cerr := claimer.ClaimAdminEmailLink(ctx, loginID, email)
+				if cerr == nil {
+					link, err = claimed, nil
+				} else if errors.Is(cerr, store.ErrNotFound) {
+					return loginID, "", false, nil
+				} else if errors.Is(cerr, store.ErrLinkRejected) || errors.Is(cerr, store.ErrLinkLimit) {
+					slog.Warn("pending admin account link could not be claimed", "email", email, "error", cerr)
+					return loginID, "", false, nil
+				} else {
+					return "", "", false, cerr
+				}
+			} else {
+				return loginID, "", false, nil
+			}
+		} else {
+			return loginID, "", false, nil
+		}
 	}
 	if err != nil {
 		return "", "", false, err

@@ -85,18 +85,18 @@ func (a *App) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	// Google accepts both issuer spellings; use one namespace after verification.
 	loginID := store.Hash("https://accounts.google.com|" + identity.Subject)
+	email := ""
+	if claims.EmailVerified {
+		email = strings.ToLower(claims.Email)
+	}
 	user := store.User{ID: loginID, Name: claims.Name}
-	base, _, linked, err := a.resolveLogin(ctx, loginID)
+	base, _, linked, err := a.resolveLoginForEmail(ctx, loginID, email)
 	if err != nil {
 		a.fail(w, r, err)
 		return
 	}
 	if linked {
 		user.ID = base
-	}
-	email := ""
-	if claims.EmailVerified {
-		email = strings.ToLower(claims.Email)
 	}
 	key := store.RandomToken()
 	s := store.Session{LoginID: loginID, Email: email, User: user, CSRF: store.RandomToken(), ExpiresAt: time.Now().Add(7 * 24 * time.Hour)}

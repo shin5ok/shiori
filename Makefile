@@ -4,7 +4,7 @@ export GOCACHE := $(CURDIR)/.cache/go-build
 export GOPATH := $(CURDIR)/.cache/go
 export PROJECT_ID REGION SERVICE BASE_URL GOOGLE_CLIENT_ID GEMINI_MODEL GEMINI_LOCATION GEMINI_EFFORT MODEL_NAME MODEL_REGION
 
-.PHONY: help dev fmt vet test test-integration build clean emulator emulator-stop apis bootstrap migrate-ratings migrate-titles lb secrets indexes deploy url preview
+.PHONY: help dev fmt vet test test-integration build clean emulator emulator-stop apis bootstrap migrate-ratings migrate-titles link-accounts lb secrets indexes deploy url preview
 help: ## コマンド一覧
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 dev: ## .envを読み込んでローカル起動（Emulatorが必要）
@@ -35,6 +35,8 @@ migrate-ratings: ## 既存記事の星合計を初期化（ADCを使用）
 	@bash scripts/migrate-ratings.sh
 migrate-titles: ## 既存記事のタイトルを元ページのタイトルに書き換え（ARGS=--dry-runで確認のみ）
 	@bash scripts/migrate-titles.sh $(ARGS)
+link-accounts: ## 管理者CLIでアカウント名寄せを登録・一覧・解除（ARGS="link --base ... --alias ... --dry-run"）
+	@bash scripts/link-accounts.sh $(ARGS)
 lb: ## IAP付きGoogle Cloudロードバランサ（独自ドメイン）を作成
 	@bash scripts/lb.sh
 indexes: ## Firestoreの複合インデックスを作成

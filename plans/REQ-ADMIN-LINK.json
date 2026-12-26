@@ -1,0 +1,104 @@
+{
+  "schema_version": "1.0",
+  "plan_id": "REQ-ADMIN-LINK-cli",
+  "req_id": "REQ-ADMIN-LINK",
+  "source": {
+    "type": "prompt",
+    "ref": "user-chat-2026-12-26"
+  },
+  "repo": "shin5ok/shiori",
+  "base_branch": "main",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "[REQ-ADMIN-LINK] ストア層に管理者名寄せ操作と単体・結合テストを追加",
+      "test_type": "unit",
+      "spec_level": "full",
+      "spec_path": "specs/REQ-ADMIN-LINK/T1/SPEC.md",
+      "acceptance_criteria": [],
+      "risk": "low",
+      "auto_merge": true,
+      "reversible_strategy": "git-revert",
+      "scope": [
+        "internal/store/admin_links.go",
+        "internal/store/admin_links_test.go"
+      ],
+      "non_goals": [
+        "既存 internal/store/links.go の変更",
+        "既存ブックマークのデータ移行・削除",
+        "アプリ層（internal/app/）の変更",
+        "IAP ポリシーの更新"
+      ],
+      "verify_unit": "go test -json -race ./internal/store/... -run 'TestAdminLink' > artifacts/go-T1.jsonl",
+      "verify_e2e": "",
+      "report_files": [
+        "artifacts/go-T1.jsonl"
+      ],
+      "depends_on": [],
+      "max_turns": 15
+    },
+    {
+      "id": "T2",
+      "title": "[REQ-ADMIN-LINK] 管理者名寄せCLI（cmd/link-accounts）と単体テストを追加",
+      "test_type": "unit",
+      "spec_level": "full",
+      "spec_path": "specs/REQ-ADMIN-LINK/T2/SPEC.md",
+      "acceptance_criteria": [],
+      "risk": "low",
+      "auto_merge": true,
+      "reversible_strategy": "git-revert",
+      "scope": [
+        "cmd/link-accounts/main.go",
+        "cmd/link-accounts/main_test.go"
+      ],
+      "non_goals": [
+        "Web UI・アプリ層の変更",
+        "Makefile・scripts/ の変更（T3 に分離）",
+        "IAP ポリシーの更新"
+      ],
+      "verify_unit": "go test -json -race ./cmd/link-accounts/... > artifacts/go-T2.jsonl",
+      "verify_e2e": "",
+      "report_files": [
+        "artifacts/go-T2.jsonl"
+      ],
+      "depends_on": [
+        "T1"
+      ],
+      "max_turns": 15
+    },
+    {
+      "id": "T3",
+      "title": "[REQ-ADMIN-LINK] Makefileターゲットとラッパースクリプト（scripts/link-accounts.sh）を追加",
+      "test_type": "unit",
+      "spec_level": "lite",
+      "spec_path": "",
+      "acceptance_criteria": [
+        "Makefile の help に link-accounts ターゲットが表示され、.PHONY に登録されていること",
+        "scripts/link-accounts.sh が scripts/common.sh を読み込み、FIRESTORE_EMULATOR_HOST を解除して PROJECT_ID 宛に go run ./cmd/link-accounts を呼び出すこと",
+        "ARGS=\"link --base ... --alias ... --dry-run\" の形式で引数を透過渡しでき、必須引数不足時は使い方を表示して非0終了すること",
+        "既存 Makefile ターゲットの挙動を壊さないこと"
+      ],
+      "risk": "high",
+      "auto_merge": false,
+      "reversible_strategy": "git-revert",
+      "scope": [
+        "Makefile",
+        "scripts/link-accounts.sh",
+        "scripts/link_accounts_test.go"
+      ],
+      "non_goals": [
+        "CI/CD ワークフローの変更",
+        "本番 Firestore への自動書き込み"
+      ],
+      "verify_unit": "go test -json -race ./scripts/... -run 'TestLinkAccountsScript' > artifacts/go-T3.jsonl",
+      "verify_e2e": "",
+      "report_files": [
+        "artifacts/go-T3.jsonl"
+      ],
+      "depends_on": [
+        "T2"
+      ],
+      "max_turns": 12
+    }
+  ]
+}

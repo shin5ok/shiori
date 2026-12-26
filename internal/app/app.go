@@ -198,7 +198,7 @@ func (a *App) withSession(next http.Handler) http.Handler {
 				return
 			}
 			loginID := store.Hash("https://accounts.google.com|" + identity.Subject)
-			base, _, linked, err := a.resolveLogin(r.Context(), loginID)
+			base, _, linked, err := a.resolveLoginForEmail(r.Context(), loginID, identity.Email)
 			if err != nil {
 				a.fail(w, r, err)
 				return
@@ -249,7 +249,7 @@ func (a *App) withSession(next http.Handler) http.Handler {
 			s, err := a.db.Session(r.Context(), c.Value)
 			if err == nil {
 				if s.LoginID != "" {
-					base, _, _, rerr := a.resolveLogin(r.Context(), s.LoginID)
+					base, _, _, rerr := a.resolveLoginForEmail(r.Context(), s.LoginID, s.Email)
 					if rerr != nil {
 						a.fail(w, r, rerr)
 						return
