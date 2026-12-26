@@ -68,7 +68,7 @@ func TestTLDRPollingAndAccordionInBrowser(t *testing.T) {
 		var count int
 		var title, location string
 		var titleSize, tldrSize, summarySize float64
-		if err := chromedp.Run(ctx, chromedp.EmulateViewport(width, 900), chromedp.Navigate(server.URL+"/new"), chromedp.WaitVisible(".tldr", chromedp.ByQuery),
+		if err := chromedp.Run(ctx, chromedp.EmulateViewport(width, 900), chromedp.Navigate(server.URL+"/new"), chromedp.Click(`button[data-view="tldr"]`, chromedp.ByQuery), chromedp.WaitVisible(".tldr", chromedp.ByQuery),
 			chromedp.Evaluate(`document.querySelectorAll('.tldr li').length`, &count),
 			chromedp.Evaluate(`document.querySelector('.summary-content ul').checkVisibility()`, &visible),
 			chromedp.Evaluate(`document.documentElement.scrollWidth > window.innerWidth`, &overflow),
