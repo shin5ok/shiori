@@ -5,3 +5,5 @@ bin/
 .cache/
 .DS_Store
 *.log
+.worktrees/
+artifacts/

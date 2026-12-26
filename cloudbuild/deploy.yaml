@@ -1,0 +1,28 @@
+# Cloud Build + Cloud Deploy デプロイテンプレート
+# staging は自動適用＋Smoke E2E、prod-db-migration / prod は Cloud Deploy 側で requireApproval: true を必須設定する。
+steps:
+  - id: build-immutable-image
+    name: "gcr.io/cloud-builders/docker"
+    args:
+      - "build"
+      - "-t"
+      - "asia-northeast1-docker.pkg.dev/example-sandbox-project/app/web:${SHORT_SHA}"
+      - "."
+
+  - id: push-image
+    name: "gcr.io/cloud-builders/docker"
+    args:
+      - "push"
+      - "asia-northeast1-docker.pkg.dev/example-sandbox-project/app/web:${SHORT_SHA}"
+
+  - id: create-release
+    name: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
+    args:
+      - "gcloud"
+      - "deploy"
+      - "releases"
+      - "create"
+      - "rel-${SHORT_SHA}"
+      - "--delivery-pipeline=web-pipeline"
+      - "--region=asia-northeast1"
+      - "--images=web=asia-northeast1-docker.pkg.dev/example-sandbox-project/app/web:${SHORT_SHA}"

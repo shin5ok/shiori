@@ -39,3 +39,26 @@ History is too small to establish a strict convention. Use a short imperative su
 ## Security & Configuration
 
 Copy `.env.example` to `.env`, but never commit credentials. Gemini uses Vertex AI with Application Default Credentials, not API keys; locally run `gcloud auth application-default login`. Treat fetched article content as untrusted input. Do not weaken SSRF restrictions or expose Firestore directly to browsers.
+
+<!-- loop-engineering:start -->
+# Loop Engineering 開発ルール（AGENTS.md テンプレート）
+
+`SPEC.md` と `plans/<KEY>.json` を唯一の正（Single Source of Truth）とし、以下の手順・安全境界を厳守すること。
+
+## 基本制約
+- **推測禁止**: `SPEC.md` にない仕様を勝手に補完せず、未確定事項は **必須①** のレビューで確定する。
+- **PR 分割ルール**: Backlog Issue は目安 2〜5 PR に分割し、`./scripts/validate_plan.sh` を通過させる（1 PR = 1〜5 ファイル・並列 `scope` 非重複・`full`/`lite` 判定）。
+- **ID 紐付け**: テスト名には `SPEC.md` のルール ID（`R-01`, `I-01`, `E-01` 等）を含め、`scripts/summarize_evidence.py` で機械照合する。
+- **2 段階テストロック**:
+  1. Phase A（Test Author）でテストのみを作成し、実装前に失敗（Red）を確認してコミット固定する。
+  2. Phase B（Implementer）ではテストファイル・テスト設定ファイルの編集を厳禁とする。テスト側の誤りを見つけた場合は編集せず `BLOCKED.md` に理由を書いて停止する（**例外A**）。
+- **簡潔な日本語コメント**: 主要な処理・スクリプトには目的と役割が分かる日本語コメントを付ける。
+
+## 高リスク操作の分離（人間承認必須）
+- 以下のパスを含む変更は必ず `risk: "high"`, `auto_merge: false` に分離する：
+  - `migrations/`, `scripts/`, `auth/`, `billing/`, `terraform/`, `k8s/`
+  - `.github/`, `cloudbuild/`, `AGENTS.md`, `SPEC.md`, `specs/`, `CODEOWNERS`
+  - テスト設定：`conftest.py`, `pyproject.toml`, `pytest.ini`, `go.mod`, `.golangci.yml`, `package.json`, `tsconfig.json`, `vitest/jest/playwright.config.*`, `Makefile`
+- **既存テストファイルの変更（`M`/`R`）** は自動で `risk: "high"`（人間承認必須）に昇格する。通常 PR では新規テスト追加（`A`）のみ行う。
+- **DB 変更の Expand & Contract 原則**: 破壊的変更（`DROP` / `TRUNCATE`）とアプリ変更を 1 PR に混ぜない。必ず `Expand（互換追加）→ Backfill → Switch（Feature Flag）→ Contract（後日削除）` に分割し、`up → down → up` 検証を含める。
+<!-- loop-engineering:end -->

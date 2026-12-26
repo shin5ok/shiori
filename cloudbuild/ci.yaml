@@ -1,0 +1,33 @@
+# Cloud Build PR / Merge Queue CI テンプレート
+# 必ず信頼元の origin/main 版ガードスクリプトを実行し、多言語テスト結果と SPEC 証跡を出力する。
+steps:
+  - id: trusted-guard-and-risk
+    name: "gcr.io/cloud-builders/git"
+    entrypoint: "bash"
+    args:
+      - "-c"
+      - |
+        git fetch origin main --depth=50
+        git show origin/main:scripts/check_test_integrity.sh | bash -s -- origin/main
+        git show origin/main:scripts/classify_risk.sh | bash -s -- origin/main > /workspace/risk.env
+        cat /workspace/risk.env
+
+  - id: unit-cover-and-evidence
+    name: "python:3.12-slim"
+    entrypoint: "bash"
+    args:
+      - "-c"
+      - |
+        mkdir -p artifacts
+        pip install -q uv && uv sync --frozen
+        uv run ruff check .
+        uv run pytest tests/unit tests/integration --cov=app --cov-report=xml --junitxml=artifacts/pytest.xml
+        uv run diff-cover coverage.xml --compare-branch=origin/main --fail-under=80
+        git show origin/main:scripts/summarize_evidence.py | python3 - --output-json artifacts/verify-report.json artifacts/pytest.xml
+
+  - id: e2e-regression
+    name: "mcr.microsoft.com/playwright:v1.50.0-noble"
+    entrypoint: "bash"
+    args:
+      - "-c"
+      - "npm ci && npx playwright test tests/e2e/ --retries=2 --reporter=json > artifacts/playwright.json"

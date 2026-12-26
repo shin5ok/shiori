@@ -1,0 +1,25 @@
+# 高リスク領域（DB・データ・認証・課金・インフラ）
+/migrations/         @your-org/db-owners
+/scripts/            @your-org/platform-owners
+/auth/               @your-org/security-owners
+/billing/            @your-org/platform-owners
+/terraform/          @your-org/sre-owners
+/k8s/                @your-org/sre-owners
+
+# ハーネス・仕様・CI・テスト基盤設定の弱体化防止
+/.github/            @your-org/platform-owners
+/cloudbuild/         @your-org/platform-owners
+/AGENTS.md           @your-org/tech-leads
+/SPEC.md             @your-org/tech-leads
+/specs/              @your-org/tech-leads
+/conftest.py         @your-org/tech-leads
+/pyproject.toml      @your-org/tech-leads
+/pytest.ini          @your-org/tech-leads
+/go.mod              @your-org/tech-leads
+/.golangci.yml       @your-org/tech-leads
+/package.json        @your-org/tech-leads
+/tsconfig.json       @your-org/tech-leads
+/vitest.config.*     @your-org/tech-leads
+/jest.config.*       @your-org/tech-leads
+/playwright.config.* @your-org/tech-leads
+/Makefile            @your-org/tech-leads
