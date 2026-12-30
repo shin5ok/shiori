@@ -117,17 +117,28 @@ func (w *Worker) processAttempt(parent context.Context, id, lease string, style 
 		}
 	} else if _, _, isX := content.XStatusURL(article.URL); isX {
 		sources = []string{article.URL}
-		var doc content.Document
-		doc, err = content.FetchXPost(ctx, w.fetcher, article.URL)
+		if e := w.stage(ctx, id, lease, "following_links", "Xの投稿と関連する引用・返信を確認しています", sources); e != nil {
+			return e
+		}
+		var ctxData content.XPostContext
+		ctxData, err = content.FetchXContext(ctx, w.fetcher, article.URL, content.XContextOptions{
+			IncludeConversation: false,
+		})
 		if err != nil {
 			failure = "Xの投稿を取得できませんでした。公開設定やURLを確認してください。"
 		} else {
+			docCtx, selectedReplies, stageErr := w.selectXContext(ctx, id, lease, ctxData, sources)
+			if stageErr != nil {
+				return stageErr
+			}
+			doc := content.BuildXDocument(docCtx, selectedReplies)
 			title = doc.Title
-			sources = []string{doc.URL}
+			sources = content.XContextSourceURLs(docCtx, selectedReplies)
 			var combined strings.Builder
 			combined.WriteString(doc.Text)
-			if len([]rune(doc.Text)) < 1200 && len(doc.Links) > 0 {
-				links := selectLinks(doc.Links, doc.URL, 3)
+			// 結合後の本文長にかかわらず、元投稿の外部記事リンクは最大3件まで追従する。
+			if len(ctxData.Root.Links) > 0 {
+				links := selectLinks(ctxData.Root.Links, doc.URL, 3)
 				for i, link := range links {
 					if ctx.Err() != nil {
 						failure = "要約処理が中断されました。"
@@ -145,6 +156,9 @@ func (w *Worker) processAttempt(parent context.Context, id, lease string, style 
 					sources = append(sources, child.URL)
 					fmt.Fprintf(&combined, "\n\n【参考記事】%s\nタイトル: %s\n%s", child.URL, child.Title, child.Text)
 				}
+			}
+			if failure == "" && ctx.Err() != nil {
+				failure = "要約処理が中断されました。"
 			}
 			if failure == "" {
 				input := content.TruncateText(combined.String(), 24000)
@@ -305,6 +319,122 @@ func (w *Worker) processAttempt(parent context.Context, id, lease string, style 
 type imageSummarizer interface {
 	SelectImages(context.Context, string, string, []content.ImageCandidate, int) ([]content.ImageCandidate, error)
 	SummarizeWithImages(context.Context, string, string, []content.Image, summary.Style, string) (summary.Result, error)
+}
+
+const (
+	xReplySelectionLimit = 5
+	xMaxReplyCandidates  = 20
+)
+
+type xContextAnalyzer interface {
+	AnalyzeXContext(ctx context.Context, rootText, contextText string, candidates []content.XReplyCandidate, limit int) (content.XContextSelection, error)
+}
+
+// selectXContext は関連投稿（引用・親・本人続き）がある場合に本人返信候補を上限付きで選別し、
+// 未採用の返信および他者の返信を除外した XPostContext を返す。
+// ステージ更新エラー（リース失効等）はそのまま返し、AI 選別エラー時はフォールバックで継続する。
+func (w *Worker) selectXContext(ctx context.Context, id, lease string, ctxData content.XPostContext, sources []string) (content.XPostContext, []content.XPostItem, error) {
+	hasContext := len(ctxData.Quotes) > 0 || len(ctxData.Parents) > 0 || len(ctxData.SelfThread) > 0 || len(ctxData.ReplyCandidates) > 0
+	if !hasContext {
+		return ctxData, nil, nil
+	}
+
+	rootHandle := strings.TrimPrefix(strings.TrimSpace(ctxData.Root.AuthorHandle), "@")
+	isSameAuthor := func(item content.XPostItem) bool {
+		if rootHandle == "" {
+			return false
+		}
+		h := strings.TrimPrefix(strings.TrimSpace(item.AuthorHandle), "@")
+		return strings.EqualFold(h, rootHandle)
+	}
+
+	type replyEntry struct {
+		item       content.XPostItem
+		selfThread bool
+	}
+	var entries []replyEntry
+	var candidates []content.XReplyCandidate
+	appendCandidate := func(item content.XPostItem, selfThread bool) {
+		if len(candidates) >= xMaxReplyCandidates || !isSameAuthor(item) {
+			return
+		}
+		author := item.AuthorHandle
+		if item.AuthorName != "" {
+			author = item.AuthorName
+		}
+		entries = append(entries, replyEntry{item: item, selfThread: selfThread})
+		candidates = append(candidates, content.XReplyCandidate{
+			ID:           item.ID,
+			Author:       author,
+			Text:         item.Text,
+			IsSameAuthor: true,
+			Kind:         item.Kind,
+		})
+	}
+	for _, item := range ctxData.SelfThread {
+		appendCandidate(item, true)
+	}
+	for _, item := range ctxData.ReplyCandidates {
+		appendCandidate(item, false)
+	}
+
+	var selectedIndices []int
+	if analyzer, supported := w.summary.(xContextAnalyzer); supported {
+		if err := w.stage(ctx, id, lease, "following_links", "Xの投稿の関連情報を確認しています", sources); err != nil {
+			return content.XPostContext{}, nil, err
+		}
+		selection, err := analyzer.AnalyzeXContext(ctx, ctxData.Root.Text, formatXContextForAnalysis(ctxData), candidates, xReplySelectionLimit)
+		if err != nil {
+			slog.Warn("X context analysis skipped; falling back", "article", id, "error", err)
+			selectedIndices = content.SelectFallbackXReplies(candidates, xReplySelectionLimit)
+		} else {
+			slog.Debug("X context analysis completed",
+				"article", id,
+				"sufficient", selection.Sufficient,
+				"need_quote", selection.NeedQuote,
+				"need_parent", selection.NeedParent,
+				"selected", len(selection.SelectedIndices),
+			)
+			selectedIndices = selection.SelectedIndices
+		}
+	} else {
+		selectedIndices = content.SelectFallbackXReplies(candidates, xReplySelectionLimit)
+	}
+
+	chosen := make(map[int]bool, len(selectedIndices))
+	for _, idx := range selectedIndices {
+		if idx >= 0 && idx < len(entries) {
+			chosen[idx] = true
+		}
+	}
+
+	docCtx := ctxData
+	docCtx.SelfThread = nil
+	docCtx.ReplyCandidates = nil
+	var selectedReplies []content.XPostItem
+	// 元の時系列順を保つため entries の順に採用結果を振り分ける。
+	for i, entry := range entries {
+		if !chosen[i] {
+			continue
+		}
+		if entry.selfThread {
+			docCtx.SelfThread = append(docCtx.SelfThread, entry.item)
+		} else {
+			selectedReplies = append(selectedReplies, entry.item)
+		}
+	}
+	return docCtx, selectedReplies, nil
+}
+
+func formatXContextForAnalysis(ctxData content.XPostContext) string {
+	var parts []string
+	for _, p := range ctxData.Parents {
+		parts = append(parts, "【返信元】\n"+p.Text)
+	}
+	for _, q := range ctxData.Quotes {
+		parts = append(parts, "【引用ポスト】\n"+q.Text)
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 // collectImages shares a download budget across the initial and rendered page.
