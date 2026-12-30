@@ -1,0 +1,99 @@
+{
+  "schema_version": "1.0",
+  "plan_id": "REQ-X-CONTEXT-auto-collect",
+  "req_id": "REQ-X-CONTEXT",
+  "source": {
+    "type": "prompt",
+    "ref": "user-chat-2026-12-30"
+  },
+  "repo": "shin5ok/shiori",
+  "base_branch": "main",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "[REQ-X-CONTEXT] X投稿の引用チェーン・返信スレッド・候補返信の安全収集モジュールを追加",
+      "test_type": "unit",
+      "spec_level": "full",
+      "spec_path": "specs/REQ-X-CONTEXT/T1/SPEC.md",
+      "acceptance_criteria": [],
+      "risk": "low",
+      "auto_merge": true,
+      "reversible_strategy": "git-revert",
+      "scope": [
+        "internal/content/x_context.go",
+        "internal/content/x_context_test.go"
+      ],
+      "non_goals": [
+        "既存 internal/content/x.go および x_test.go の変更",
+        "Gemini による返信選別ロジック（T2 に分離）",
+        "Worker への組み込み（T3 に分離）",
+        "有料 X API やログイン必須スクレイピングの導入"
+      ],
+      "verify_unit": "go test -json -race ./internal/content/... -run 'TestXContext' > artifacts/go-T1.jsonl",
+      "verify_e2e": "",
+      "report_files": [
+        "artifacts/go-T1.jsonl"
+      ],
+      "depends_on": [],
+      "max_turns": 15
+    },
+    {
+      "id": "T2",
+      "title": "[REQ-X-CONTEXT] X投稿の不足情報・必要返信を自動判定するGemini選別メソッドと単体テストを追加",
+      "test_type": "unit",
+      "spec_level": "full",
+      "spec_path": "specs/REQ-X-CONTEXT/T2/SPEC.md",
+      "acceptance_criteria": [],
+      "risk": "low",
+      "auto_merge": true,
+      "reversible_strategy": "git-revert",
+      "scope": [
+        "internal/content/x_analyzer.go",
+        "internal/content/x_analyzer_test.go"
+      ],
+      "non_goals": [
+        "既存 internal/content/gemini.go および gemini_*_test.go の変更",
+        "FxTwitter API 通信処理（T1 に分離）",
+        "Worker への組み込み（T3 に分離）"
+      ],
+      "verify_unit": "go test -json -race ./internal/content/... -run 'TestXAnalyzer' > artifacts/go-T2.jsonl",
+      "verify_e2e": "",
+      "report_files": [
+        "artifacts/go-T2.jsonl"
+      ],
+      "depends_on": [],
+      "max_turns": 15
+    },
+    {
+      "id": "T3",
+      "title": "[REQ-X-CONTEXT] WorkerのX要約フローへ関連投稿収集と自動選別を統合し結合テストを追加",
+      "test_type": "integration_e2e",
+      "spec_level": "full",
+      "spec_path": "specs/REQ-X-CONTEXT/T3/SPEC.md",
+      "acceptance_criteria": [],
+      "risk": "low",
+      "auto_merge": true,
+      "reversible_strategy": "git-revert",
+      "scope": [
+        "internal/app/worker.go",
+        "internal/app/worker_x_test.go"
+      ],
+      "non_goals": [
+        "既存テストファイル（worker_images_test.go / worker_title_test.go 等）の変更",
+        "UI テンプレート・CSS・JavaScript の変更",
+        "Firestore スキーマ変更・既存ブックマークの一括再要約",
+        "cmd/server/main.go・internal/app/app.go のインターフェース変更"
+      ],
+      "verify_unit": "go test -json -race ./internal/app/... -run 'TestWorkerX' > artifacts/go-T3.jsonl",
+      "verify_e2e": "",
+      "report_files": [
+        "artifacts/go-T3.jsonl"
+      ],
+      "depends_on": [
+        "T1",
+        "T2"
+      ],
+      "max_turns": 15
+    }
+  ]
+}
