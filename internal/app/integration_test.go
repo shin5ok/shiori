@@ -101,7 +101,7 @@ func TestBookmarkHTTPFlow(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	article, err := db.Get(ctx, aid)
-	if err != nil || article.Status != "ready" || len(article.Points) != 2 || len(article.TLDR) != 3 || article.Title != "簡潔な日本語タイトル" {
+	if err != nil || article.Status != "ready" || len(article.Points) != 2 || len(article.TLDR) != 3 || article.Title != "検証用の記事" {
 		t.Fatalf("async result: %#v %v", article, err)
 	}
 

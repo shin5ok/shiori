@@ -120,6 +120,8 @@ func checkRatingInBrowser(t *testing.T, a *App, db *store.Store, id string) {
 		if err := chromedp.Run(ctx,
 			chromedp.EmulateViewport(width, 900), network.SetCookie("shiori_session", "reader").WithURL(server.URL),
 			chromedp.Navigate(server.URL+"/mine"), chromedp.Click(".mine-submenu", chromedp.ByQuery),
+			chromedp.WaitVisible(".feed[data-filter=unread]", chromedp.ByQuery),
+			chromedp.Click(`button[data-view="tldr"]`, chromedp.ByQuery),
 			chromedp.WaitVisible(".feed[data-filter=unread] .rating-star", chromedp.ByQuery),
 			chromedp.Click(".rating-star[data-rating='3']", chromedp.ByQuery),
 			chromedp.WaitVisible(".rating-controls[data-rating='3']:not([data-busy])", chromedp.ByQuery),

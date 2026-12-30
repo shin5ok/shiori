@@ -236,7 +236,8 @@ func TestImageSummaryFunctionalFlow(t *testing.T) {
 			for _, path := range tc.wantAttached {
 				wantSources = append(wantSources, "https://images.example"+path)
 			}
-			if article.Status != "ready" || article.LastError != "" || article.Title != wantTitle || !reflect.DeepEqual(article.Points, []string{wantPoint}) || !reflect.DeepEqual(article.TLDR, wantTLDR) || !reflect.DeepEqual(article.Sources, wantSources) {
+			const pageTitle = "元の売上記事"
+			if article.Status != "ready" || article.LastError != "" || article.Title != pageTitle || !reflect.DeepEqual(article.Points, []string{wantPoint}) || !reflect.DeepEqual(article.TLDR, wantTLDR) || !reflect.DeepEqual(article.Sources, wantSources) {
 				t.Fatalf("saved result: %+v", article)
 			}
 			status := request(http.MethodGet, "/articles/"+id+"/summary", nil)
@@ -247,11 +248,11 @@ func TestImageSummaryFunctionalFlow(t *testing.T) {
 			if err := json.Unmarshal(status.Body.Bytes(), &visible); err != nil {
 				t.Fatal(err)
 			}
-			if status.Code != 200 || visible.Status != "ready" || visible.Title != wantTitle || !reflect.DeepEqual(visible.Points, []string{wantPoint}) || !reflect.DeepEqual(visible.TLDR, wantTLDR) || !reflect.DeepEqual(visible.Sources, wantSources) {
+			if status.Code != 200 || visible.Status != "ready" || visible.Title != pageTitle || !reflect.DeepEqual(visible.Points, []string{wantPoint}) || !reflect.DeepEqual(visible.TLDR, wantTLDR) || !reflect.DeepEqual(visible.Sources, wantSources) {
 				t.Fatalf("status response: %d %s", status.Code, status.Body.String())
 			}
 			feed := request(http.MethodGet, "/mine", nil)
-			if feed.Code != 200 || !strings.Contains(feed.Body.String(), wantTitle) || !strings.Contains(feed.Body.String(), wantPoint) {
+			if feed.Code != 200 || !strings.Contains(feed.Body.String(), pageTitle) || !strings.Contains(feed.Body.String(), wantPoint) {
 				t.Fatalf("summary missing from bookmark feed: %d", feed.Code)
 			}
 			if task := deliver(); task.Code != http.StatusNoContent {
