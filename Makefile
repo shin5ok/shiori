@@ -4,7 +4,7 @@ export GOCACHE := $(CURDIR)/.cache/go-build
 export GOPATH := $(CURDIR)/.cache/go
 export PROJECT_ID REGION SERVICE BASE_URL GOOGLE_CLIENT_ID GEMINI_MODEL GEMINI_LOCATION GEMINI_EFFORT MODEL_NAME MODEL_REGION
 
-.PHONY: help dev fmt vet test test-integration build clean emulator emulator-stop apis bootstrap migrate-ratings migrate-titles link-accounts lb secrets indexes deploy url preview
+.PHONY: help dev fmt vet test test-fuzz test-integration build clean emulator emulator-stop apis bootstrap migrate-ratings migrate-titles link-accounts lb secrets indexes deploy url preview
 help: ## コマンド一覧
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 dev: ## .envを読み込んでローカル起動（Emulatorが必要）
@@ -15,6 +15,11 @@ vet: ## 静的解析
 	go vet ./...
 test: ## 単体テスト（race検出）
 	go test -race ./...
+test-fuzz: ## Fuzzingを各ターゲット指定秒数（FUZZTIME=10s等）で実行
+	@t=$${FUZZTIME:-10s}; \
+	go test ./internal/content -run=^$$ -fuzz=^FuzzNormalizeURL$$ -fuzztime=$$t && \
+	go test ./internal/content -run=^$$ -fuzz=^FuzzPublicIP$$ -fuzztime=$$t && \
+	go test ./internal/content -run=^$$ -fuzz=^FuzzXStatusURL$$ -fuzztime=$$t
 test-integration: ## 起動済みFirestore Emulatorで統合テスト
 	FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 go test -race -count=1 ./internal/store ./internal/app
 build: ## 実行ファイルをbin/serverにビルド

@@ -316,7 +316,8 @@ make apis               # 必要なGoogle Cloud APIを有効化
 make migrate-ratings    # 既存記事の星合計を初期化（デプロイ先・ADC）
 make migrate-titles     # 既存記事のタイトルを元ページのタイトルに書き換え（ARGS=--dry-run で確認のみ）
 make fmt                # 整形
-make test               # race検出つき単体テスト
+make test               # race検出つき単体テスト（Fuzzシード・rapidプロパティテストを含む）
+make test-fuzz          # Fuzzingを各ターゲット指定秒数で実行（FUZZTIME=60s等で変更可）
 make vet                # 静的解析
 make build              # bin/server
 make test-integration   # 起動済みEmulatorで統合テスト
@@ -353,6 +354,27 @@ make preview            # localhost:8090/new、架空記事の画面確認
 FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 go test -race ./internal/app \
   -run '^TestImageSummaryFunctionalFlow$' -count=1 -v
 ```
+
+### プロパティテスト・Fuzzing（形式検証寄り）
+
+外部のCライブラリ（CGO）や追加ツールを入れず、`CGO_ENABLED=0` のままPure Goで回る `go test -fuzz`（標準ライブラリ）と [`pgregory.net/rapid`](https://github.com/flyingmutant/rapid)（v1.3.0）を使って、SSRF境界・X投稿収集グラフ・クォータ処理の不変条件を検証しています。
+
+| ファイル | 対象・手法 | 主な検証内容（不変条件） |
+| --- | --- | --- |
+| `internal/content/fetch_fuzz_test.go` | `FuzzNormalizeURL` / `FuzzPublicIP` / `FuzzXStatusURL` + `TestNormalizeURLProperties`（`rapid`） | http/https・標準ポート・userinfo/fragment禁止・内部/予約IP拒否（IPv4-mapped IPv6の`Unmap()`含む）・冪等性（2回適用しても不変）・Xの許可ホストとASCII数字IDのみ許可 |
+| `internal/content/x_property_test.go` | `rapid`（ランダム投稿グラフ・データ生成） | `SelectFallbackXReplies` の上限・重複なし・他者返信の完全除外、`BuildXDocument` / `XContextSourceURLs` の文字数・リンク数・重複排除、`FetchXContext` が循環引用・自己返信・不正 `replying_to_status` を含むグラフでも有限終了し不正ID通信0件・全上限・ID重複なしを守ること |
+| `internal/store/jobs_property_test.go` | `rapid`（StateMachineテスト） | `consumeQuota` が単調時刻下で分あたり3件・日あたり50件の上限を超えないこと、時刻逆行（クロックスキュー）を含む任意ジャンプ下でも負数や上限超に壊れないこと |
+
+```bash
+# シードコーパスとrapidプロパティテスト（通常のmake testでも自動実行されます）
+make test
+
+# 深掘りFuzzing（既定は各ターゲット10秒）
+make test-fuzz
+make test-fuzz FUZZTIME=60s
+```
+
+`consumeQuota` は現行仕様上、時刻が逆行して分・日ウィンドウが変わるとカウンタをリセットします（負数・上限3/50超にはなりません）。Firestoreトランザクションの並行競合やジョブリースの状態空間全体（モデル検査）はこのテストの対象外です。
 
 ## Cloud Runへデプロイ
 
